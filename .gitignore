@@ -1,0 +1,7 @@
+# 本地配置（含 SendKey，不入库；Actions 端用 secrets.SENDKEY）
+config.json
+
+# 运行日志
+gold_push.log
+
+__pycache__/
