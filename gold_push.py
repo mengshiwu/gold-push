@@ -425,11 +425,11 @@ def main():
         print(desp)
         return
 
-    sendkey = (os.environ.get("GOLD_PUSH_SENDKEY") or "").strip()
+    sendkey = (os.environ.get("GOLD_PUSH_SENDKEY") or "").strip().strip("﻿")
     if not sendkey:
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                sendkey = (json.load(f).get("sendkey") or "").strip()
+                sendkey = (json.load(f).get("sendkey") or "").strip().strip("﻿")
         except Exception as e:  # noqa: BLE001
             log("读取 config.json 失败: %s" % e)
             sys.exit(1)
