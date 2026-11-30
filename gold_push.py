@@ -44,8 +44,10 @@ WEEKDAY_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周�
 
 def log(msg):
     ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    line = "[%s] %s" % (ts, msg)
     with open(LOG_PATH, "a", encoding="utf-8") as f:
-        f.write("[%s] %s\n" % (ts, msg))
+        f.write(line + "\n")
+    print(line, flush=True)  # CI 下同时输出到控制台，Actions 日志可见
 
 
 def http_get(url, referer=None, encoding="utf-8", timeout=25):
