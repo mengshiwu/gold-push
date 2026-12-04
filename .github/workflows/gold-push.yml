@@ -2,9 +2,18 @@ name: gold-price-daily
 
 on:
   schedule:
-    # UTC 02:02 = 北京时间 10:02，周一~周五（周末金店不调价；如需周末也推把 1-5 改成 *）
-    - cron: "2 2 * * 1-5"
-  workflow_dispatch: {}   # 允许在 GitHub 网页手动触发测试
+    # 北京时间 09:37 / 10:22 / 11:37 三次错峰机会。GitHub 定时任务在高峰时段会延迟数小时
+    # 甚至整次丢弃，多排几班 + 脚本自带当日去重，保证当天推上且不重复轰炸。
+    # （周末金店不调价不推；如需周末也推把 1-5 改成 *）
+    - cron: "37 1 * * 1-5"
+    - cron: "22 2 * * 1-5"
+    - cron: "37 3 * * 1-5"
+  workflow_dispatch:      # 允许手动触发；勾选 force 可忽略"当日已推送"检查强制再推一条
+    inputs:
+      force:
+        description: "强制推送（忽略当日已推送检查）"
+        type: boolean
+        default: false
 
 permissions:
   contents: write         # 允许把每日金价历史提交回仓库
@@ -22,7 +31,7 @@ jobs:
       - name: 抓取金价并推送微信
         env:
           GOLD_PUSH_SENDKEY: ${{ secrets.SENDKEY }}
-        run: python gold_push.py
+        run: python gold_push.py${{ inputs.force && ' --force' || '' }}
 
       - name: 提交当日历史记录
         run: |

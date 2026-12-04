@@ -26,6 +26,8 @@ LOG_PATH = os.path.join(BASE, "gold_push.log")
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
+CN_TZ = datetime.timezone(datetime.timedelta(hours=8))  # 北京时间：日期/标题/去重均以此为准
+
 # 品牌金店 -> 金投网行情代码（足金饰品零售价，元/克）
 BRANDS = [
     ("周大福", "JO_42660"),
@@ -262,7 +264,7 @@ def spark(closes, width=24):
 
 
 def build_message(brands, sge, intl, gc, au0, hist_rows, errors):
-    now = datetime.datetime.now()
+    now = datetime.datetime.now(CN_TZ)
     today = now.strftime("%Y-%m-%d")
     md = []
 
@@ -361,7 +363,7 @@ def build_message(brands, sge, intl, gc, au0, hist_rows, errors):
 # ---------------------------------------------------------------- 落盘/发送
 
 def save_history(brands, sge, intl):
-    today = datetime.date.today().isoformat()
+    today = datetime.datetime.now(CN_TZ).date().isoformat()
     rows = [r for r in load_history_rows() if r.get("date") != today]
     row = {"date": today}
     if "gds_AU9999" in sge:
@@ -411,6 +413,18 @@ def main():
     sge = {k: v for k, v in quotes.items() if k.startswith("gds_")}
     intl = {k: v for k, v in quotes.items() if k.startswith("hf_")}
     hist_rows = load_history_rows()
+
+    # 当日去重 + 凌晨免打扰（按北京时间判断；--force 可跳过，--dry-run 预览不受限）
+    force = "--force" in sys.argv
+    now_cn = datetime.datetime.now(CN_TZ)
+    today = now_cn.date().isoformat()
+    if not dry_run and not force:
+        if any(r.get("date") == today for r in hist_rows):
+            log("今日(%s)已推送过，跳过" % today)
+            return
+        if now_cn.hour < 7:
+            log("北京时间 %s 处于凌晨免打扰时段(0-7点)，本次不推送" % now_cn.strftime("%H:%M"))
+            return
 
     if not (results["brands"] or sge or intl):
         log("所有数据源均失败，本次不推送")
