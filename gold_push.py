@@ -419,6 +419,9 @@ def main():
     now_cn = datetime.datetime.now(CN_TZ)
     today = now_cn.date().isoformat()
     if not dry_run and not force:
+        if now_cn.weekday() >= 5:
+            log("今天是周末（金店不调价），不推送")
+            return
         if any(r.get("date") == today for r in hist_rows):
             log("今日(%s)已推送过，跳过" % today)
             return
