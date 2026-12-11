@@ -263,7 +263,7 @@ def spark(closes, width=24):
     return "".join(bars[int((v - lo) / (hi - lo) * 7)] for v in vals)
 
 
-def build_message(brands, sge, intl, gc, au0, hist_rows, errors):
+def build_message(brands, sge, intl, gc, au0, hist_rows, errors, session):
     now = datetime.datetime.now(CN_TZ)
     today = now.strftime("%Y-%m-%d")
     md = []
@@ -353,7 +353,8 @@ def build_message(brands, sge, intl, gc, au0, hist_rows, errors):
     if errors:
         md.append("⚠️ 部分数据源异常：" + "；".join(errors))
 
-    title = "金价日报 %s %s" % (now.strftime("%m-%d"), WEEKDAY_CN[now.weekday()])
+    title = "%s %s %s" % ("金价晚报" if session == "pm" else "金价日报",
+                          now.strftime("%m-%d"), WEEKDAY_CN[now.weekday()])
     if brands:
         title += " | %s%g" % (brands[0]["name"], brands[0]["price"])
     title += flag
@@ -362,10 +363,13 @@ def build_message(brands, sge, intl, gc, au0, hist_rows, errors):
 
 # ---------------------------------------------------------------- 落盘/发送
 
-def save_history(brands, sge, intl):
+def save_history(brands, sge, intl, session):
     today = datetime.datetime.now(CN_TZ).date().isoformat()
-    rows = [r for r in load_history_rows() if r.get("date") != today]
-    row = {"date": today}
+    all_rows = load_history_rows()
+    prev = next((r for r in all_rows if r.get("date") == today), {})
+    rows = [r for r in all_rows if r.get("date") != today]
+    row = dict(prev)  # 保留另一时段的已推标记
+    row["date"] = today
     if "gds_AU9999" in sge:
         row["sge_au9999"] = sge["gds_AU9999"]["last"]
     if "hf_XAU" in intl:
@@ -375,10 +379,12 @@ def save_history(brands, sge, intl):
     for name, _ in BRANDS:
         match = next((b for b in brands if b["name"] == name), None)
         row[name] = match["price"] if match else ""
+    row["push_" + session] = datetime.datetime.now(CN_TZ).strftime("%H:%M")
     rows.append(row)
     rows.sort(key=lambda r: r["date"])
     with open(HISTORY_PATH, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=["date", "sge_au9999", "xau_usd", "comex_gc"] + [n for n, _ in BRANDS])
+        w = csv.DictWriter(f, fieldnames=["date", "sge_au9999", "xau_usd", "comex_gc"]
+                           + [n for n, _ in BRANDS] + ["push_am", "push_pm"], restval="")
         w.writeheader()
         w.writerows(rows)
 
@@ -414,26 +420,26 @@ def main():
     intl = {k: v for k, v in quotes.items() if k.startswith("hf_")}
     hist_rows = load_history_rows()
 
-    # 当日去重 + 凌晨免打扰（按北京时间判断；--force 可跳过，--dry-run 预览不受限）
+    # 分时段去重 + 凌晨免打扰（按北京时间判断；--force 可跳过，--dry-run 预览不受限）
+    # 时段：hour<15 为上午班(push_am)，之后为晚间班(push_pm)，每天早晚各推一条、互不干扰
     force = "--force" in sys.argv
     now_cn = datetime.datetime.now(CN_TZ)
     today = now_cn.date().isoformat()
+    session = "am" if now_cn.hour < 15 else "pm"
     if not dry_run and not force:
-        if now_cn.weekday() >= 5:
-            log("今天是周末（金店不调价），不推送")
-            return
-        if any(r.get("date") == today for r in hist_rows):
-            log("今日(%s)已推送过，跳过" % today)
-            return
         if now_cn.hour < 7:
             log("北京时间 %s 处于凌晨免打扰时段(0-7点)，本次不推送" % now_cn.strftime("%H:%M"))
+            return
+        today_row = next((r for r in hist_rows if r.get("date") == today), {})
+        if today_row.get("push_" + session):
+            log("今日(%s)%s时段已推送过，跳过" % (today, session))
             return
 
     if not (results["brands"] or sge or intl):
         log("所有数据源均失败，本次不推送")
         sys.exit(1)
 
-    title, desp = build_message(results["brands"], sge, intl, results["gc"], results["au0"], hist_rows, errors)
+    title, desp = build_message(results["brands"], sge, intl, results["gc"], results["au0"], hist_rows, errors, session)
 
     if dry_run:
         print("==== TITLE ====")
@@ -459,7 +465,7 @@ def main():
         ok = isinstance(resp, dict) and resp.get("code") == 0
         log("推送%s: %s" % ("成功" if ok else "返回异常", json.dumps(resp, ensure_ascii=False)[:300]))
         if ok:
-            save_history(results["brands"], sge, intl)
+            save_history(results["brands"], sge, intl, session)
         else:
             sys.exit(1)
     except Exception as e:  # noqa: BLE001

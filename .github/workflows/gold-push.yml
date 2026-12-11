@@ -2,31 +2,47 @@ name: gold-price-daily
 
 on:
   repository_dispatch:
-    types: [daily-push]   # 外部定时器（cron-job.org）每天 09:40 调 API 触发，走普通队列秒级启动
+    types: [daily-push]   # 允许外部/API 直接触发（秒级启动，不受定时队列拥堵影响）
   schedule:
-    # 北京时间 09:37 / 10:22 / 11:37 三班 + 13:52 / 15:22 两个下午兜底班。
-    # 实测 GitHub 定时队列对 UTC 0-5 点（北京上午）延迟 9~14 小时甚至整批丢弃，
-    # 兜底班放在不拥堵时段保证当天必达；脚本按北京时间当日去重，多班不会重复推送。
-    # （周末金店不调价不推：脚本自带周末判断；cron 的 1-5 是双保险）
-    - cron: "37 1 * * 1-5"
-    - cron: "22 2 * * 1-5"
-    - cron: "37 3 * * 1-5"
-    - cron: "52 5 * * 1-5"
-    - cron: "22 7 * * 1-5"
-  workflow_dispatch:      # 允许手动触发；勾选 force 可忽略"当日已推送"检查强制再推一条
+    # GitHub 定时队列在 UTC 0-5 点（北京上午）拥堵严重（实测延迟 9~14 小时甚至整批丢弃）。
+    # 早报采用「深夜空档排队 + 作业内睡到北京 09:45」策略；晚报安排在空闲时段直接执行。
+    # 脚本按「北京时间 + 时段(am/pm)」去重，多班触发不会重复推送（每天早晚各一条）。
+    - cron: "20 23 * * *"   # 早报主力：北京 07:20 排队，睡到 09:45 推送
+    - cron: "50 23 * * *"   # 早报备份：北京 07:50 排队，同样睡到 09:45
+    - cron: "7 5 * * *"     # 早报兜底：北京 13:07，前两班全丢时下午补早报
+    - cron: "0 12 * * *"    # 晚报主力：北京 20:00
+    - cron: "30 12 * * *"   # 晚报备份：北京 20:30
+  workflow_dispatch:        # 手动触发；勾选 force 可跳过时段去重强制推送
     inputs:
       force:
-        description: "强制推送（忽略当日已推送检查）"
+        description: "强制推送（忽略当日时段已推送检查）"
         type: boolean
         default: false
 
 permissions:
-  contents: write         # 允许把每日金价历史提交回仓库
+  contents: write           # 允许把当日历史提交回仓库
+
+concurrency:
+  group: gold-push          # 串行化运行，避免两个睡眠班同时醒来造成竞态重复推送
+  cancel-in-progress: false
 
 jobs:
   push:
     runs-on: ubuntu-latest
     steps:
+      - name: 早班睡到北京时间 09:45
+        if: github.event_name == 'schedule' && (github.event.schedule == '20 23 * * *' || github.event.schedule == '50 23 * * *')
+        run: |
+          python - <<'EOF'
+          import time, datetime
+          now = datetime.datetime.now(datetime.timezone.utc)
+          target = now.replace(hour=1, minute=45, second=0, microsecond=0)
+          if now < target:
+              wait = (target - now).total_seconds()
+              print("sleeping %.0f min until Beijing 09:45" % (wait / 60))
+              time.sleep(wait)
+          EOF
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -47,5 +63,6 @@ jobs:
             echo "history unchanged"
           else
             git commit -m "history: $(date -u +%F)"
+            git pull --rebase
             git push
           fi
